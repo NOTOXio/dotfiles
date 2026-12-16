@@ -1,0 +1,9 @@
+[Unit]
+Description=Lautsprecher-DSP-Regler auf 45 setzen (ryuu)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/speaker-dsp-fix login
+
+[Install]
+WantedBy=default.target

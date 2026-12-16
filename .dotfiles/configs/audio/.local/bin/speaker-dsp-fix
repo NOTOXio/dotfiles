@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# ryuu (Yoga Pro 7, SOF/ALC287): versteckte DSP-Regler, die ab und zu auf 0 fallen
+# und die Lautsprecher stumm machen. Setzt beide auf Maximum (45 = 0 dB).
+# Hintergrund: Wiki "100 Claude/Laptop-Lautsprecher stumm"
+set -u
+card=0
+log=${XDG_STATE_HOME:-$HOME/.local/state}/speaker-dsp/log
+mkdir -p "$(dirname "$log")"
+for ctl in 'Pre Mixer Analog Playback Volume' 'Post Mixer Analog Playback Volume'; do
+  cur=$(amixer -c$card cget name="$ctl" 2>/dev/null | sed -n 's/^  : values=//p')
+  [ -z "$cur" ] && { echo "$ctl nicht gefunden" >&2; continue; }
+  if [ "$cur" != "45,45" ]; then
+    amixer -c$card cset name="$ctl" 45,45 >/dev/null
+    echo "$(date '+%F %T') fix: '$ctl' $cur -> 45,45 (${1:-manuell})" | tee -a "$log"
+  fi
+done

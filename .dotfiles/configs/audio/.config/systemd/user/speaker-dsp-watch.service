@@ -1,0 +1,11 @@
+[Unit]
+Description=Lautsprecher-DSP-Regler beobachten und Abfallen protokollieren (ryuu)
+After=speaker-dsp-fix.service
+
+[Service]
+ExecStart=%h/.local/bin/speaker-dsp-watch
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Beobachtet die beiden DSP-Regler und protokolliert, wann sie abfallen,
+# samt Kontext (Journal der letzten 2 Minuten, Prozesse mit Zugriff auf den Mixer).
+# Log: ~/.local/state/speaker-dsp/log
+set -u
+card=0
+dir=${XDG_STATE_HOME:-$HOME/.local/state}/speaker-dsp
+log=$dir/log
+mkdir -p "$dir"
+echo "$(date '+%F %T') watch gestartet" >> "$log"
+
+alsactl monitor hw:$card | while read -r line; do
+  case "$line" in
+    *'Mixer Analog Playback Volume'*) ;;
+    *) continue ;;
+  esac
+  ctl=$(sed -E 's/.*,([^,]*Mixer Analog Playback Volume),.*/\1/' <<<"$line")
+  val=$(amixer -c$card cget name="$ctl" 2>/dev/null | sed -n 's/^  : values=//p')
+  [ "$val" = "45,45" ] && continue
+  ts=$(date '+%F %T')
+  echo "$ts ABGEFALLEN: '$ctl' = $val" >> "$log"
+  # ausführlichen Kontext höchstens einmal pro Minute sichern
+  now=$(date +%s)
+  if [ $(( now - ${last_ctx:-0} )) -ge 60 ]; then
+    last_ctx=$now
+    ctx=$dir/context-$(date '+%Y%m%d-%H%M%S').txt
+    {
+      echo "== $ts '$ctl' = $val"
+      echo "== Prozesse mit /dev/snd offen"
+      fuser -v /dev/snd/* 2>&1
+      echo "== Journal (letzte 2 min)"
+      journalctl --since '-2min' --no-pager -o short-iso 2>&1 | tail -n 200
+    } > "$ctx"
+    echo "$ts Kontext: $ctx" >> "$log"
+    notify-send -i audio-volume-muted "Lautsprecher-Regler auf $val" \
+      "Wurde protokolliert. Ton zurück: speaker-dsp-fix" 2>/dev/null || true
+  fi
+done
