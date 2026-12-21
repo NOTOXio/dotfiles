@@ -16,3 +16,7 @@ alias paste="wl-paste"
 
 # Print external ip
 alias externalip="curl -sS https://www.daveeddy.com/ip"
+
+# Updates über cachy-update (pacman + AUR + Flatpak, mit News/pacnew/Orphans);
+# auf Rechnern ohne cachy-update greift das alte Skript ~/.local/bin/updater
+command -v cachy-update &>/dev/null && alias updater="cachy-update"
