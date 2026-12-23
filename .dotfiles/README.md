@@ -44,6 +44,8 @@ Vom Laptop aus steuert `wake-pc` den PC über Tailscale:
 | `wake-pc off` | herunterfahren |
 | `wake-pc status` | zeigt, was gerade läuft |
 
+Am PC selbst gibt es den Starter „Neustart nach Windows" (`reboot-windows`), der das Bootmenü einmalig überspringt.
+
 Läuft der PC schon im anderen System, fragt `wake-pc` vor dem Neustart nach; `-f` überspringt die Frage. Aus dem ausgeschalteten Zustand weckt es per Wake-on-LAN, das geht nur im Heimnetz. Für Linux setzt es eine einmalige Vorgabe, die Limine beim nächsten Start liest; danach gilt wieder Windows.
 
 Voraussetzungen: Wake-on-LAN im BIOS an, `installer remote-access` und `installer boot` am PC gelaufen, SSH-Server unter Windows. Schnellstart und Ruhezustand unter Windows bleiben aus, sonst wacht der PC nicht zuverlässig auf und Linux kann die Windows-Partition nicht sauber einhängen.

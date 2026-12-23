@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Neustart nach Windows
+Comment=Startet den PC einmalig direkt nach Windows neu
+Exec=reboot-windows
+Icon=system-reboot
+Terminal=false
+Categories=System;
+Keywords=windows;reboot;neustart;dualboot;

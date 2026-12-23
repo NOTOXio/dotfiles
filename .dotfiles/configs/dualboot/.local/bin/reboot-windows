@@ -1,0 +1,22 @@
+#!/bin/bash
+# Startet den PC einmalig direkt nach Windows neu, ohne Bootmenü.
+# Die sudo-Regeln dafür legt "installer boot" an.
+#   reboot-windows         fragt vorher nach
+#   reboot-windows --now   sofort, ohne Rückfrage
+set -euo pipefail
+
+win="$(efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\* Windows Boot Manager.*/\1/p' | head -1)"
+if [[ -z "$win" ]]; then
+  echo "Kein Windows-Eintrag in der Firmware gefunden." >&2
+  exit 1
+fi
+
+if [[ "${1:-}" != --now ]]; then
+  zenity --question --title="Neustart nach Windows" --icon=system-reboot \
+    --text="Jetzt nach Windows neu starten?\nNicht gespeicherte Arbeit geht verloren." \
+    --ok-label="Neu starten" --cancel-label="Abbrechen" || exit 0
+fi
+
+# Die Vorgabe gilt nur für den nächsten Start, danach zeigt Limine wieder sein Menü
+sudo -n /usr/bin/efibootmgr --quiet --bootnext "$win"
+sudo -n /usr/bin/systemctl reboot

@@ -25,3 +25,4 @@ rclone
 uv
 sops
 age
+zenity                # Rückfrage-Dialog für reboot-windows
