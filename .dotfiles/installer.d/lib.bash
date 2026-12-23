@@ -256,7 +256,7 @@ step_misc() {
 step_boot() {
   [[ "${BOOT_DEFAULT_WINDOWS:-0}" == 1 ]] || return 0
   log_step "Dual-Boot"
-  local win order rest rules="/etc/sudoers.d/10-dotfiles-boot"
+  local win order rest rules="/etc/sudoers.d/99-dotfiles-boot"
 
   win="$(efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\* Windows Boot Manager.*/\1/p' | head -1)"
   if [[ -z "$win" ]]; then
@@ -276,6 +276,9 @@ step_boot() {
   if ! sudo -n -l /usr/bin/efibootmgr --quiet --bootnext "$win" &>/dev/null ||
     ! sudo -n -l /usr/bin/systemctl poweroff &>/dev/null; then
     if todo "sudo-Regeln für wake-pc anlegen ($rules)"; then
+      # Bei mehreren passenden Regeln gilt die letzte. Die Datei muss deshalb nach der
+      # allgemeinen wheel-Regel der Installation (10-installer) einsortiert sein.
+      sudo rm -f /etc/sudoers.d/10-dotfiles-boot
       sudo tee "$rules" >/dev/null <<RULES
 # Angelegt vom Dotfiles-Installer (Schritt boot) für wake-pc.
 $USER ALL=(root) NOPASSWD: /usr/bin/efibootmgr --quiet --bootnext $win
