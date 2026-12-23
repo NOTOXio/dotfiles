@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# Startet den Main-PC gezielt in Linux oder Windows, oder schaltet ihn aus.
+#
+#   wake-pc linux|windows   wecken und, falls das andere System läuft, dorthin neu starten
+#   wake-pc off             herunterfahren
+#   wake-pc status          zeigen, welches System läuft
+#   -f                      ohne Rückfrage neu starten, auch wenn der PC schon an war
+#
+# Der PC startet von sich aus Windows. Der Wechsel setzt nur "nächster Start einmalig ...",
+# danach gilt wieder der Standard. Wecken geht nur im Heimnetz, der Rest überall über Tailscale.
+set -euo pipefail
+
+MAC="9C6B0030AD48"
+HOME_NET="10.0.0."
+BROADCAST="10.0.0.255"
+declare -A HOSTS=([linux]=notoxio-linux [windows]=notoxio)
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=4 -o LogLevel=ERROR)
+
+is_up() { "${SSH[@]}" "${HOSTS[$1]}" exit &>/dev/null; }
+
+# Gibt das laufende System aus, oder nichts
+running() {
+  local os
+  for os in linux windows; do
+    if is_up "$os"; then
+      echo "$os"
+      return 0
+    fi
+  done
+  return 0
+}
+
+# Wartet bis zu $2 Sekunden darauf, dass System $1 (oder mit "any" irgendeines) antwortet
+wait_for() {
+  local want="$1" deadline=$((SECONDS + $2)) os
+  while ((SECONDS < deadline)); do
+    os="$(running)"
+    if [[ -n "$os" && ("$want" == any || "$want" == "$os") ]]; then
+      echo "$os"
+      return 0
+    fi
+    sleep 4
+  done
+  return 1
+}
+
+wake() {
+  if ! ip -4 addr | grep -q "inet ${HOME_NET//./\\.}"; then
+    echo "Der PC ist aus und der Laptop nicht im Heimnetz, Wecken geht nur dort." >&2
+    return 1
+  fi
+  python3 -c "import socket;m=bytes.fromhex('$MAC');s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.setsockopt(socket.SOL_SOCKET,socket.SO_BROADCAST,1);[s.sendto(b'\xff'*6+m*16,('$BROADCAST',p)) for p in (7,9)]"
+  echo "PC wird geweckt ..."
+}
+
+# PowerShell-Code für Windows. Die Login-Shell dort ist cmd.exe und zerlegt Sonderzeichen,
+# deshalb geht der Code kodiert hinüber.
+windows_ps() {
+  "${SSH[@]}" "${HOSTS[windows]}" powershell -NoProfile -EncodedCommand "$(iconv -t UTF-16LE <<<"$1" | base64 -w0)"
+}
+
+reboot_into() {
+  local target="$1" from="$2"
+  echo "Neustart von $from nach $target ..."
+  if [[ "$from" == linux ]]; then
+    # shellcheck disable=SC2016
+    "${SSH[@]}" "${HOSTS[linux]}" '
+      id="$(efibootmgr | sed -n "s/^Boot\([0-9A-F]\{4\}\)\* Windows Boot Manager.*/\1/p" | head -1)"
+      [ -n "$id" ] || { echo "Kein Windows-Eintrag in der Bootliste." >&2; exit 1; }
+      sudo -n /usr/bin/efibootmgr --quiet --bootnext "$id" && sudo -n /usr/bin/systemctl reboot'
+  else
+    # Den Limine-Eintrag in der Firmware-Bootliste suchen; die Ausgabe von bcdedit ist übersetzt,
+    # der Pfad \EFI\limine aber nicht.
+    # shellcheck disable=SC2016
+    windows_ps '
+      $blocks = (bcdedit /enum firmware | Out-String) -split "(\r?\n){2,}"
+      $limine = $blocks | Where-Object { $_ -match "\\EFI\\limine\\" } | Select-Object -First 1
+      if ($limine -notmatch "\{[0-9a-fA-F-]{36}\}") { Write-Error "Kein Limine-Eintrag gefunden."; exit 1 }
+      bcdedit /set "{fwbootmgr}" bootsequence $Matches[0] | Out-Null
+      if ($LASTEXITCODE -ne 0) { exit 1 }
+      shutdown /r /t 0'
+  fi
+}
+
+main() {
+  local force=0 target="" now
+  while (($#)); do
+    case "$1" in
+    -f) force=1 ;;
+    linux | windows | off | status) target="$1" ;;
+    *)
+      sed -n '2,10s/^# \{0,1\}//p' "$0"
+      exit 1
+      ;;
+    esac
+    shift
+  done
+  [[ -n "$target" ]] || { sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1; }
+
+  now="$(running)"
+
+  case "$target" in
+  status)
+    echo "${now:-aus oder nicht erreichbar}"
+    return 0
+    ;;
+  off)
+    case "$now" in
+    linux) "${SSH[@]}" "${HOSTS[linux]}" sudo -n /usr/bin/systemctl poweroff || true ;;
+    windows) "${SSH[@]}" "${HOSTS[windows]}" shutdown /s /t 0 ;;
+    *) echo "PC ist schon aus oder nicht erreichbar." ;;
+    esac
+    return 0
+    ;;
+  esac
+
+  if [[ -z "$now" ]]; then
+    wake
+    now="$(wait_for any 180)" || { echo "Der PC hat sich nach 3 Minuten nicht gemeldet." >&2; exit 1; }
+    echo "$now läuft."
+  elif [[ "$now" != "$target" ]] && ((!force)); then
+    # Der PC war schon an: Dort arbeitet oder spielt vielleicht gerade jemand
+    read -r -p "Auf dem PC läuft $now. Jetzt nach $target neu starten? [j/N] " answer
+    [[ "$answer" == [jJ] ]] || exit 1
+  fi
+
+  if [[ "$now" != "$target" ]]; then
+    reboot_into "$target" "$now"
+    wait_for "$target" 240 >/dev/null || { echo "$target hat sich nach 4 Minuten nicht gemeldet." >&2; exit 1; }
+  fi
+  echo "Bereit: ssh ${HOSTS[$target]}"
+}
+
+main "$@"

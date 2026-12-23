@@ -248,6 +248,46 @@ step_misc() {
   fi
 }
 
+# ------------------------------------------------------------- Dual-Boot
+
+# Nur mit BOOT_DEFAULT_WINDOWS=1 im Profil: Windows startet als Standard, Linux auf Wunsch.
+# Dazu darf der Benutzer ohne Passwort "nächster Start einmalig Windows" setzen und neu starten,
+# damit wake-pc das System vom Laptop aus wechseln kann.
+step_boot() {
+  [[ "${BOOT_DEFAULT_WINDOWS:-0}" == 1 ]] || return 0
+  log_step "Dual-Boot"
+  local win order rest rules="/etc/sudoers.d/10-dotfiles-boot"
+
+  win="$(efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\* Windows Boot Manager.*/\1/p' | head -1)"
+  if [[ -z "$win" ]]; then
+    log_warn "Kein Windows-Eintrag in der UEFI-Bootliste gefunden."
+    return 0
+  fi
+
+  order="$(efibootmgr | sed -n 's/^BootOrder: //p')"
+  if [[ "$order" != "$win"* ]]; then
+    rest="$(tr ',' '\n' <<<"$order" | grep -vx "$win" | paste -sd,)"
+    if todo "Windows ($win) an den Anfang der Bootreihenfolge setzen (bisher $order)"; then
+      sudo efibootmgr --quiet --bootorder "$win${rest:+,$rest}"
+    fi
+  fi
+
+  # Die Regeln gelten nur für genau diese Aufrufe; ändert sich die Nummer des Windows-Eintrags, greift der Schritt erneut
+  if ! sudo -n -l /usr/bin/efibootmgr --quiet --bootnext "$win" &>/dev/null ||
+    ! sudo -n -l /usr/bin/systemctl poweroff &>/dev/null; then
+    if todo "sudo-Regeln für wake-pc anlegen ($rules)"; then
+      sudo tee "$rules" >/dev/null <<RULES
+# Angelegt vom Dotfiles-Installer (Schritt boot) für wake-pc.
+$USER ALL=(root) NOPASSWD: /usr/bin/efibootmgr --quiet --bootnext $win
+$USER ALL=(root) NOPASSWD: /usr/bin/systemctl reboot
+$USER ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff
+RULES
+      sudo chmod 440 "$rules"
+      sudo visudo -cf "$rules" >/dev/null || { sudo rm "$rules" && log_error "sudo-Regeln fehlerhaft, wieder entfernt."; }
+    fi
+  fi
+}
+
 # ---------------------------------------------------------- Fernzugriff
 
 # Nur auf ausdrücklichen Aufruf: macht die Maschine per SSH über Tailscale erreichbar.

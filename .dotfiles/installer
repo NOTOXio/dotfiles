@@ -8,7 +8,7 @@ BACKUP_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/backup/$(date +%Y-%m-
 
 source "$RES/lib.bash"
 
-ALL_STEPS=(pkgs stow services tools desktop misc)
+ALL_STEPS=(pkgs stow services tools desktop misc boot)
 
 usage() {
   cat <<USAGE
@@ -25,6 +25,7 @@ Befehle:
   tools           Werkzeuge außerhalb von pacman (Claude Code)
   desktop         GNOME-Einstellungen aus installer.d/gnome.dconf
   misc            Wiki-Link, Discord-Korrektur, Git-Repos
+  boot            Dual-Boot: Windows als Standard, Regeln für wake-pc (nur Profil desktop)
   remote-access   SSH über Tailscale einschalten (läuft nur auf ausdrücklichen Aufruf)
   untracked       installierte Pakete zeigen, die in keiner Liste stehen
 
@@ -71,7 +72,7 @@ main() {
       ;;
     check) CHECK=1 ;;
     all) steps+=("${ALL_STEPS[@]}") ;;
-    pkgs | stow | services | tools | desktop | misc | untracked) steps+=("$1") ;;
+    pkgs | stow | services | tools | desktop | misc | boot | untracked) steps+=("$1") ;;
     remote-access) steps+=(remote_access) ;;
     *)
       usage >&2
