@@ -220,6 +220,17 @@ step_misc() {
     fi
   fi
 
+  # Wake-on-LAN: NetworkManager lässt die Einstellung sonst beim Treiber-Standard, und der ist oft "aus"
+  if [[ "${WAKE_ON_LAN:-0}" == 1 ]]; then
+    local con
+    while IFS=: read -r con _; do
+      [[ "$(nmcli -g 802-3-ethernet.wake-on-lan con show "$con")" == magic ]] && continue
+      if todo "Wake-on-LAN für '$con' einschalten"; then
+        sudo nmcli con mod "$con" 802-3-ethernet.wake-on-lan magic
+      fi
+    done < <(nmcli -t -f NAME,TYPE con show | grep ':802-3-ethernet$')
+  fi
+
   for repo in "${!GIT_REPOS[@]}"; do
     dest="${GIT_REPOS[$repo]}"
     [[ -e "$dest" ]] && continue
@@ -262,6 +273,12 @@ step_remote_access() {
   if command -v ufw &>/dev/null && sudo ufw status | grep -q '^Status: active'; then
     sudo ufw allow in on tailscale0 to any port 22 proto tcp
   fi
+
+  # Direkt nach dem Start braucht tailscaled einen Moment, bis sein Socket da ist
+  local tries=0
+  until [[ -S /var/run/tailscale/tailscaled.sock ]] || ((++tries > 20)); do
+    sleep 0.5
+  done
 
   if ! tailscale status &>/dev/null; then
     log_info "Tailscale-Anmeldung: Link im Browser öffnen"

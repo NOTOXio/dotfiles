@@ -229,3 +229,15 @@ xdg-user-dirs
 xdg-utils
 xfsprogs
 xl2tpd
+
+# --- Grundsystem, das nur die CachyOS-Installation auf cachy-desktop mitbringt (2026-12-23)
+btrfs-assistant
+cachyos-gnome-settings
+cachyos-snapper-support
+intel-lpmd
+limine-snapper-sync
+linux-cachyos-lts-headers
+realtime-privileges
+resources
+sbctl
+snapper
