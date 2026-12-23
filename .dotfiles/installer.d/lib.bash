@@ -220,6 +220,14 @@ step_misc() {
     fi
   fi
 
+  # Discord schreibt seinen Autostart-Eintrag bei jedem Start neu, deshalb als Kopie statt als Link ins Repo
+  if command -v discord &>/dev/null && [[ ! -e "$HOME/.config/autostart/discord.desktop" ]]; then
+    if todo "Discord-Autostart anlegen"; then
+      mkdir -p "$HOME/.config/autostart"
+      cp "$RES/autostart/discord.desktop" "$HOME/.config/autostart/discord.desktop"
+    fi
+  fi
+
   # Wake-on-LAN: NetworkManager lässt die Einstellung sonst beim Treiber-Standard, und der ist oft "aus"
   if [[ "${WAKE_ON_LAN:-0}" == 1 ]]; then
     local con
