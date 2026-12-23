@@ -16,7 +16,8 @@ BROADCAST="10.0.0.255"
 # Kennung des Linux-Eintrags im Limine-Menü, wie sie unter Linux in der UEFI-Variable LoaderEntries steht
 LINUX_ENTRY="CachyOS.linux-cachyos"
 declare -A HOSTS=([linux]=notoxio-linux [windows]=notoxio)
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=4 -o LogLevel=ERROR)
+# ServerAlive: Fährt der PC herunter, ohne die Verbindung zu schließen, gibt ssh nach wenigen Sekunden auf statt zu hängen
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=4 -o ServerAliveInterval=3 -o ServerAliveCountMax=2 -o LogLevel=ERROR)
 
 is_up() { "${SSH[@]}" "${HOSTS[$1]}" exit &>/dev/null; }
 
