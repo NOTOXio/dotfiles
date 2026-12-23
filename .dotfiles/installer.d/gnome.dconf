@@ -1,0 +1,86 @@
+# GNOME-Einstellungen, geladen mit: dconf load /org/gnome/ < gnome.dconf
+# Aktuellen Stand ansehen: dconf dump /org/gnome/
+
+[desktop/input-sources]
+sources=[('xkb', 'de')]
+xkb-options=['lv3:ralt_switch']
+
+[desktop/interface]
+accent-color='purple'
+color-scheme='prefer-dark'
+enable-hot-corners=false
+show-battery-percentage=true
+
+[desktop/peripherals/keyboard]
+numlock-state=true
+
+[desktop/peripherals/mouse]
+natural-scroll=false
+
+[desktop/peripherals/touchpad]
+two-finger-scrolling-enabled=true
+
+[desktop/session]
+idle-delay=uint32 300
+
+[desktop/wm/keybindings]
+close=['<Super>q']
+cycle-windows=['<Super>k']
+move-to-workspace-1=['<Super><Shift>1']
+move-to-workspace-2=['<Super><Shift>2']
+move-to-workspace-3=['<Super><Shift>3']
+switch-to-workspace-1=['<Super>1']
+switch-to-workspace-2=['<Super>2']
+switch-to-workspace-3=['<Super>3']
+toggle-fullscreen=['<Super>f']
+toggle-maximized=['<Super>m']
+
+[desktop/wm/preferences]
+button-layout='appmenu:close'
+num-workspaces=3
+
+[mutter]
+dynamic-workspaces=false
+
+[nautilus/list-view]
+default-visible-columns=['name', 'size', 'date_modified']
+
+[nautilus/preferences]
+default-folder-viewer='list-view'
+
+[settings-daemon/plugins/media-keys]
+custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/ghostty/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/obsidian/']
+home=['<Super>e']
+rotate-video-lock-static=['XF86RotationLockToggle']
+www=['<Super>b']
+
+[settings-daemon/plugins/media-keys/custom-keybindings/ghostty]
+binding='<Super>Return'
+command='ghostty'
+name='Ghostty'
+
+[settings-daemon/plugins/media-keys/custom-keybindings/obsidian]
+binding='<Super>o'
+command='obsidian'
+name='Obsidian'
+
+[settings-daemon/plugins/power]
+sleep-inactive-ac-type='nothing'
+sleep-inactive-battery-type='suspend'
+
+[shell]
+enabled-extensions=['appindicatorsupport@rgcjonas.gmail.com']
+favorite-apps=['org.gnome.Nautilus.desktop', 'com.mitchellh.ghostty.desktop', 'chromium.desktop']
+
+[shell/extensions/appindicator]
+compact-mode-enabled=true
+icon-opacity=240
+legacy-tray-enabled=true
+tray-pos='right'
+
+[shell/keybindings]
+show-screenshot-ui=['Print', '<Super><Shift>s']
+switch-to-application-1=@as []
+switch-to-application-2=@as []
+switch-to-application-3=@as []
+toggle-message-tray=@as []

@@ -1,0 +1,17 @@
+# Entwicklung
+base-devel
+nodejs-lts-krypton
+npm
+python
+jdk17-openjdk
+code
+opencode
+docker
+docker-buildx
+docker-compose
+lazydocker
+gitleaks
+meld
+nmap
+socat
+scrcpy

@@ -1,0 +1,5 @@
+# Schlüssel, die sich nach "installer remote-access" per SSH anmelden dürfen.
+# Ivos Schlüssel vom Laptop
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEBTerAR+hAewCP9lIEh3/tpQwQeiaMPELNjz1qjUjfp ivo@ryuu
+# Claude auf dem Laptop (ohne Passphrase, für automatische Läufe)
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBWP+4aUEa7FC7N2+0jmHrD80nhRQYWjm7rHbc4fQ9Ii claude@ryuu-notoxio

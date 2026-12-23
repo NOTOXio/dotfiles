@@ -1,0 +1,27 @@
+# Grundausstattung für jede Maschine: Shell, CLI-Werkzeuge, Netz
+yay
+stow
+git
+git-lfs
+github-cli
+openssh
+tailscale
+flatpak
+starship
+micro
+wl-clipboard
+jq
+fzf
+bat
+eza
+zoxide
+fd
+ripgrep
+btop
+rsync
+wget
+unzip
+rclone
+uv
+sops
+age

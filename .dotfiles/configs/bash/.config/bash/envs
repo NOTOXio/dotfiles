@@ -14,3 +14,10 @@ fi
 unset BITWARDEN_SSH_SOCK
 
 export PATH="$HOME/.local/bin:$PATH"
+
+# Android SDK (installiert per `android sdk install`)
+export ANDROID_HOME="$HOME/Android/Sdk"
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+
+# Maestro (E2E-Tests für die Mobile-Apps)
+export PATH="$PATH:$HOME/.maestro/bin"

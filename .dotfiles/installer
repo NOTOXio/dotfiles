@@ -1,160 +1,112 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(dirname "${BASH_SOURCE[0]}")"
-RESOURCES="$SCRIPT_DIR/installer.d"
-STOWRC="$SCRIPT_DIR/configs/.stowrc"
+ROOT="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+RES="$ROOT/installer.d"
+PROFILE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/profile"
+BACKUP_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/backup/$(date +%Y-%m-%d_%H%M%S)"
 
-source "$RESOURCES/utils.bash"
+source "$RES/lib.bash"
 
-STOW_PKGS=(
-  bash
-  chromium
-  ghostty
-  git
-  starship
-  bin
-  ssh
-  fd
-  micro
-)
-
-declare -A GIT_REPOS=(
-  ["NOTOXio/homelab"]="$HOME/dev/homelab"
-)
-
-install_pkgs() {
-  local -a pkgs
-  local pkg_list file_name
-  local pkgs_path="$RESOURCES/pkgs"
-
-  for pkg_list in "$pkgs_path"/common/*.list; do
-    [[ -f "$pkg_list" ]] || continue
-    mapfile -t pkgs < <(grep -v '^\s*#\|^\s*$' "$pkg_list")
-    pacman_install "${pkgs[@]}"
-  done
-
-  for file_name in "$@"; do
-    pkg_list="$pkgs_path/extra/$file_name.list"
-    [[ -f "$pkg_list" ]] || continue
-
-    mapfile -t pkgs < <(grep -v '^\s*#\|^\s*$' "$pkg_list")
-    pacman_install "${pkgs[@]}"
-  done
-}
-
-git_clone() {
-  local -n repos=$1
-  local url_prefix="git@github.com:"
-
-  for repo in "${!repos[@]}"; do
-    dest="${repos[$repo]}"
-
-    if [[ -e "$dest" ]]; then
-      log_warn "Skipping $repo: $dest already exists"
-      continue
-    fi
-
-    log_info "Cloning $repo to $dest..."
-    git clone "$url_prefix$repo" "$dest"
-  done
-}
-
-stow_setup() {
-  cat >"$STOWRC" <<STOW
---target="$HOME"
-STOW
-}
-
-stow_install() {
-  (
-    cd "$(dirname "$STOWRC")"
-    for pkg in "$@"; do
-      log_info "Stowing $pkg..."
-      stow "$pkg"
-    done
-  )
-}
+ALL_STEPS=(pkgs stow services tools desktop misc)
 
 usage() {
   cat <<USAGE
-Usage: $(basename "$0") [OPTIONS]
+Aufruf: $(basename "$0") [-p PROFIL] [BEFEHL...]
 
-Sets up the system by installing packages, cloning dotfiles and linking config files via stow.
+Richtet die Maschine nach diesem Repo ein. Jeder Lauf ist wiederholbar und ändert nur, was fehlt.
 
-Options:
-  -p, --package   Include extra packages
-  -r, --reset     Reset configuration instead of applying it
-  -h, --help      Show this message and exit
+Befehle:
+  all             alle Schritte (Standard): ${ALL_STEPS[*]}
+  check           nichts ändern, nur zeigen, was vom Repo abweicht
+  pkgs            Pakete aus den Gruppen des Profils (pacman, AUR, Flatpak)
+  stow            Config-Dateien aus configs/ nach ~ verlinken
+  services        systemd-Dienste einschalten
+  tools           Werkzeuge außerhalb von pacman (Claude Code)
+  desktop         GNOME-Einstellungen aus installer.d/gnome.dconf
+  misc            Wiki-Link, Discord-Korrektur, Git-Repos
+  remote-access   SSH über Tailscale einschalten (läuft nur auf ausdrücklichen Aufruf)
+  untracked       installierte Pakete zeigen, die in keiner Liste stehen
+
+Optionen:
+  -p, --profile PROFIL   $(cd "$RES/profiles" && ls | sed 's/\.conf$//' | grep -v '^common$' | paste -sd'|')
+                         Nur beim ersten Lauf nötig, danach gemerkt in $PROFILE_FILE
+  -h, --help             diese Hilfe
+
+"check" lässt sich mit Schritten verbinden, z. B.: $(basename "$0") check pkgs
 USAGE
 }
 
+load_profile() {
+  local profile="$1"
+  if [[ -z "$profile" && -f "$PROFILE_FILE" ]]; then
+    profile="$(<"$PROFILE_FILE")"
+  fi
+  if [[ -z "$profile" || "$profile" == common || ! -f "$RES/profiles/$profile.conf" ]]; then
+    log_error "Profil fehlt oder unbekannt: '${profile}'. Angabe mit -p, siehe --help."
+    exit 1
+  fi
+
+  source "$RES/profiles/common.conf"
+  source "$RES/profiles/$profile.conf"
+
+  mkdir -p "$(dirname "$PROFILE_FILE")"
+  echo "$profile" >"$PROFILE_FILE"
+  log_info "Profil: $profile"
+}
+
 main() {
-  local -a extra_pkgs
-  local mode="--setup"
-  while [[ $# -gt 0 ]]; do
+  local profile=""
+  local -a steps=()
+
+  while (($#)); do
     case "$1" in
-    -p | --package)
-      extra_pkgs+=("$2")
-      shift 1
-      ;;
-    -r | --reset)
-      mode="--reset"
+    -p | --profile)
+      profile="${2:-}"
+      shift
       ;;
     -h | --help)
       usage
       exit 0
       ;;
+    check) CHECK=1 ;;
+    all) steps+=("${ALL_STEPS[@]}") ;;
+    pkgs | stow | services | tools | desktop | misc | untracked) steps+=("$1") ;;
+    remote-access) steps+=(remote_access) ;;
     *)
-      usage
+      usage >&2
       exit 1
       ;;
     esac
-    shift 1
+    shift || true
+  done
+  ((${#steps[@]})) || steps=("${ALL_STEPS[@]}")
+
+  if ((EUID == 0)); then
+    log_error "Nicht als root starten. Der Installer fragt selbst nach sudo, wo es nötig ist."
+    exit 1
+  fi
+
+  load_profile "$profile"
+
+  local step
+  for step in "${steps[@]}"; do
+    "step_$step"
   done
 
-  # Cache sudo credentials
-  sudo -v
-
-  # Full system upgrade
-  sudo pacman -Syu --noconfirm
-
-  # Install packages
-  install_pkgs "${extra_pkgs[@]}"
-  git_clone GIT_REPOS
-
-  # Backup .bashrc and link config files
-  local rc_file="$HOME/.bashrc"
-  if [[ -f "$rc_file" ]]; then
-    mv "$rc_file" "${rc_file}.bak"
+  echo
+  if ((CHECK)); then
+    if ((DRIFT)); then
+      log_warn "$DRIFT Abweichungen. Beheben mit: $(basename "$0")"
+    else
+      log_info "Alles entspricht dem Repo."
+    fi
+  else
+    log_info "Fertig."
+    if [[ -d "$BACKUP_DIR" ]]; then
+      log_info "Verdrängte Dateien liegen in $BACKUP_DIR"
+    fi
   fi
-
-  mkdir -p "$HOME/.config/systemd/user/"
-  # ~/.ssh muss ein echtes Verzeichnis sein, sonst verlinkt stow den ganzen Ordner ins Repo
-  # (und neue private Schlüssel landeten dort)
-  mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-  mkdir -p "$HOME/.local/bin/"
-  # micro schreibt Laufzeitdaten (buffers/, backups/, plug/) in seinen Config-Ordner, der darf kein Link ins Repo sein
-  mkdir -p "$HOME/.config/micro/plug"
-
-  if [[ ! -f "$STOWRC" ]]; then
-    stow_setup
-  fi
-  stow_install "${STOW_PKGS[@]}"
-
-  # Wiki (Obsidian-Vault) liegt im Nextcloud-Ordner; der Link existiert schon vor dem ersten Sync
-  if [[ ! -e "$HOME/Wiki" && ! -L "$HOME/Wiki" ]]; then
-    ln -s "$HOME/Nextcloud/notox/Wiki" "$HOME/Wiki"
-  fi
-
-  # Setup desktop via custom script
-  case "${XDG_CURRENT_DESKTOP:-}" in
-  *GNOME*)
-    log_info "Detected GNOME desktop"
-    log_info "Setting up GNOME..."
-    "$RESOURCES/desktop/gnome" "$mode"
-    ;;
-  esac
 }
 
 main "$@"

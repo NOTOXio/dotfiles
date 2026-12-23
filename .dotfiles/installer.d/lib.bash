@@ -1,0 +1,271 @@
+# Hilfsfunktionen und Schritte für den Installer.
+# Jeder Schritt ist wiederholbar: Er stellt erst fest, was fehlt, und ändert nur das.
+# Mit CHECK=1 wird nur gemeldet, was fehlt.
+
+CHECK=0
+DRIFT=0
+
+log_info() { echo -e "[\e[32mINFO\e[0m] $*"; }
+log_warn() { echo -e "[\e[33mWARN\e[0m] $*"; }
+log_error() { echo -e "[\e[31mERROR\e[0m] $*" >&2; }
+log_step() { echo -e "\n\e[1m== $* ==\e[0m"; }
+
+# Meldet eine Abweichung. Gibt 0 zurück, wenn sie behoben werden soll, sonst 1.
+todo() {
+  if ((CHECK)); then
+    DRIFT=$((DRIFT + 1))
+    echo -e "  [\e[33mFEHLT\e[0m] $*"
+    return 1
+  fi
+  log_info "$*"
+}
+
+# Liest eine Listendatei: eine Angabe pro Zeile, Kommentare mit #
+read_list() {
+  [[ -f "$1" ]] || return 0
+  sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' "$1"
+}
+
+# Alle Einträge der gewählten Paketgruppen mit der Endung $1 (list, aur, flatpak)
+group_entries() {
+  local group
+  for group in "${PKG_GROUPS[@]}"; do
+    read_list "$RES/pkgs/$group.$1"
+  done
+}
+
+# Gibt von den übergebenen Paketen die aus, die nicht installiert sind
+missing_pkgs() {
+  (($# == 0)) && return 0
+  pacman -T "$@" || true
+}
+
+aur_helper() {
+  command -v yay || command -v paru
+}
+
+# ---------------------------------------------------------------- Pakete
+
+step_pkgs() {
+  log_step "Pakete (${PKG_GROUPS[*]})"
+  local -a want missing
+  local app
+
+  mapfile -t want < <(group_entries list)
+  mapfile -t missing < <(missing_pkgs "${want[@]}")
+  if ((${#missing[@]})) && todo "pacman: ${missing[*]}"; then
+    # -Syu statt -S: auf einem veralteten Stand einzelne Pakete nachzuziehen bricht Abhängigkeiten
+    sudo pacman -Syu --needed --noconfirm "${missing[@]}"
+  fi
+
+  mapfile -t want < <(group_entries aur)
+  mapfile -t missing < <(missing_pkgs "${want[@]}")
+  if ((${#missing[@]})) && todo "AUR: ${missing[*]}"; then
+    "$(aur_helper)" -S --needed --noconfirm "${missing[@]}"
+  fi
+
+  mapfile -t want < <(group_entries flatpak)
+  missing=()
+  for app in "${want[@]}"; do
+    flatpak info "$app" &>/dev/null || missing+=("$app")
+  done
+  if ((${#missing[@]})) && todo "Flatpak: ${missing[*]}"; then
+    flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    flatpak install -y --noninteractive flathub "${missing[@]}"
+  fi
+}
+
+# Ausdrücklich installierte Pakete, die in keiner Liste stehen.
+# So fällt auf, was von Hand installiert und noch nicht ins Repo übernommen wurde.
+step_untracked() {
+  log_step "Installiert, aber in keiner Liste"
+  comm -23 <(pacman -Qqe | sort -u) \
+    <(cat "$RES"/pkgs/*.list "$RES"/pkgs/*.aur | sed -e 's/#.*//' -e 's/[[:space:]]//g' -e '/^$/d' |
+      cat - <(read_list "$RES/pkgs/unmanaged.txt") | sort -u)
+  local known app
+  known="$(cat "$RES"/pkgs/*.flatpak 2>/dev/null)"
+  while read -r app; do
+    grep -qxF "$app" <<<"$known" || echo "$app (Flatpak)"
+  done < <(flatpak list --app --columns=application 2>/dev/null)
+}
+
+# ------------------------------------------------------------------ Stow
+
+# Verschiebt echte Dateien, die einem Link im Weg stehen, in einen Sicherungsordner
+backup_conflicts() {
+  local pkg="$1" file target
+  while IFS= read -r -d '' file; do
+    target="$HOME/${file#"$pkg"/}"
+    [[ -e "$target" || -L "$target" ]] || continue
+    # Zeigt das Ziel (direkt oder über einen verlinkten Ordner) schon auf die Repo-Datei, ist nichts zu tun
+    [[ "$(readlink -f "$target")" == "$(readlink -f "$file")" ]] && continue
+    if todo "$target steht im Weg, wird gesichert nach $BACKUP_DIR"; then
+      mkdir -p "$BACKUP_DIR/$(dirname "${file#"$pkg"/}")"
+      mv "$target" "$BACKUP_DIR/${file#"$pkg"/}"
+    fi
+  done < <(find "$pkg" \( -type f -o -type l \) -print0)
+}
+
+step_stow() {
+  log_step "Config-Links (${STOW_PKGS[*]})"
+  local pkg plan
+  # ~/.ssh braucht enge Rechte, sonst lehnt ssh die Config ab
+  ((CHECK)) || { mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"; }
+
+  cd "$ROOT/configs"
+  for pkg in "${STOW_PKGS[@]}"; do
+    backup_conflicts "$pkg"
+    # Der Probelauf zeigt, ob stow etwas ändern würde; .stowrc setzt Ziel und --no-folding
+    plan="$(stow -n -v "$pkg" 2>&1 | grep -E '^(LINK|UNLINK|MV|RMDIR)' || true)"
+    [[ -z "$plan" ]] && continue
+    if todo "stow $pkg ($(wc -l <<<"$plan") Änderungen)"; then
+      stow -R "$pkg"
+    fi
+  done
+  cd "$ROOT"
+}
+
+# --------------------------------------------------------------- Dienste
+
+step_services() {
+  log_step "Dienste"
+  local svc
+  for svc in "${SERVICES[@]}"; do
+    systemctl is-enabled -q "$svc" 2>/dev/null && continue
+    if todo "systemd: $svc einschalten"; then
+      sudo systemctl enable --now "$svc"
+    fi
+  done
+
+  for svc in "${USER_SERVICES[@]}"; do
+    systemctl --user is-enabled -q "$svc" 2>/dev/null && continue
+    if todo "systemd (Benutzer): $svc einschalten"; then
+      systemctl --user daemon-reload
+      systemctl --user enable --now "$svc"
+    fi
+  done
+
+  # Docker ohne sudo
+  if [[ " ${SERVICES[*]} " == *" docker.service "* ]] && ! id -nG "$USER" | grep -qw docker; then
+    if todo "$USER in die Gruppe docker aufnehmen (gilt ab der nächsten Anmeldung)"; then
+      sudo usermod -aG docker "$USER"
+    fi
+  fi
+}
+
+# ---------------------------------------------- Werkzeuge außerhalb pacman
+
+step_tools() {
+  log_step "Werkzeuge außerhalb von pacman"
+  if ! command -v claude &>/dev/null && [[ ! -x "$HOME/.local/bin/claude" ]]; then
+    if todo "Claude Code installieren"; then
+      curl -fsSL https://claude.ai/install.sh | bash
+    fi
+  fi
+}
+
+# ----------------------------------------------------------------- GNOME
+
+# Gibt die Zeilen "pfad wert" aus gnome.dconf aus
+dconf_entries() {
+  local line section=""
+  while IFS= read -r line; do
+    case "$line" in
+    '#'* | '') ;;
+    '['*']') section="${line:1:-1}" ;;
+    *=*) echo "/org/gnome/$section/${line%%=*} ${line#*=}" ;;
+    esac
+  done <"$RES/gnome.dconf"
+}
+
+step_desktop() {
+  command -v gnome-shell &>/dev/null || return 0
+  log_step "GNOME"
+  # Über SSH fehlt die Adresse des Sitzungsbusses, ohne sie schreibt dconf ins Leere
+  if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" && -S "/run/user/$UID/bus" ]]; then
+    export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$UID/bus"
+  fi
+
+  local path want differ=0
+  while read -r path want; do
+    if [[ "$(dconf read "$path")" != "$want" ]]; then
+      differ=$((differ + 1))
+      ((CHECK)) && echo "  $path: $(dconf read "$path") statt $want"
+    fi
+  done < <(dconf_entries)
+
+  if ((differ)) && todo "$differ GNOME-Einstellungen setzen"; then
+    grep -v '^#' "$RES/gnome.dconf" | dconf load /org/gnome/
+  fi
+}
+
+# ------------------------------------------------------------- Sonstiges
+
+step_misc() {
+  log_step "Sonstiges"
+  local repo dest settings
+
+  # Wiki (Obsidian-Vault) liegt im Nextcloud-Ordner; der Link darf schon vor dem ersten Sync bestehen
+  if [[ ! -e "$HOME/Wiki" && ! -L "$HOME/Wiki" ]] && todo "Link ~/Wiki anlegen"; then
+    ln -s "$HOME/Nextcloud/notox/Wiki" "$HOME/Wiki"
+  fi
+
+  # Discord verweigert sonst den Start, solange das Arch-Paket hinter der neuesten Version liegt
+  settings="$HOME/.config/discord/settings.json"
+  if command -v discord &>/dev/null && [[ "$(jq -r '.SKIP_HOST_UPDATE' "$settings" 2>/dev/null)" != "true" ]]; then
+    if todo "Discord: Update-Zwang abschalten"; then
+      mkdir -p "$(dirname "$settings")"
+      [[ -s "$settings" ]] || echo '{}' >"$settings"
+      jq '.SKIP_HOST_UPDATE = true' "$settings" >"$settings.tmp" && mv "$settings.tmp" "$settings"
+    fi
+  fi
+
+  for repo in "${!GIT_REPOS[@]}"; do
+    dest="${GIT_REPOS[$repo]}"
+    [[ -e "$dest" ]] && continue
+    if todo "git: $repo nach $dest klonen"; then
+      git clone "git@github.com:$repo" "$dest" ||
+        log_warn "$repo nicht geklont. Fehlt der SSH-Schlüssel bei GitHub? Erst 'gh auth login', dann 'installer misc'."
+    fi
+  done
+
+  # Nach dem ersten Klon per HTTPS: Pushen soll über SSH laufen
+  if [[ "$(git -C "$ROOT" remote get-url --push origin 2>/dev/null)" == https://github.com/* ]]; then
+    if todo "Push-Adresse des Dotfiles-Repos auf SSH umstellen"; then
+      git -C "$ROOT" remote set-url --push origin git@github.com:NOTOXio/dotfiles.git
+    fi
+  fi
+}
+
+# ---------------------------------------------------------- Fernzugriff
+
+# Nur auf ausdrücklichen Aufruf: macht die Maschine per SSH über Tailscale erreichbar.
+step_remote_access() {
+  log_step "Fernzugriff (SSH über Tailscale)"
+  local key auth="$HOME/.ssh/authorized_keys" dropin="/etc/ssh/sshd_config.d/10-dotfiles.conf"
+
+  mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
+  touch "$auth" && chmod 600 "$auth"
+  while IFS= read -r key; do
+    [[ "$key" == ssh-* ]] || continue
+    grep -qxF "$key" "$auth" || { echo "$key" >>"$auth" && log_info "Schlüssel eingetragen: ${key##* }"; }
+  done <"$RES/authorized_keys"
+
+  # Anmeldung nur mit Schlüssel
+  if [[ ! -f "$dropin" ]]; then
+    printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' | sudo tee "$dropin" >/dev/null
+  fi
+  sudo systemctl enable --now sshd.service tailscaled.service
+  sudo systemctl reload sshd.service
+
+  # SSH nur aus dem Tailscale-Netz zulassen
+  if command -v ufw &>/dev/null && sudo ufw status | grep -q '^Status: active'; then
+    sudo ufw allow in on tailscale0 to any port 22 proto tcp
+  fi
+
+  if ! tailscale status &>/dev/null; then
+    log_info "Tailscale-Anmeldung: Link im Browser öffnen"
+    sudo tailscale up --operator="$USER"
+  fi
+  log_info "Erreichbar als: ssh $USER@$(tailscale ip -4 2>/dev/null | head -1)"
+}
