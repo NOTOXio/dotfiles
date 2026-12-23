@@ -197,6 +197,29 @@ step_desktop() {
   if ((differ)) && todo "$differ GNOME-Einstellungen setzen"; then
     grep -v '^#' "$RES/gnome.dconf" | dconf load /org/gnome/
   fi
+
+  # Erweiterungen: fehlende von extensions.gnome.org ins Benutzerverzeichnis holen und einschalten.
+  # Eine neu installierte Erweiterung lädt GNOME erst nach dem nächsten Anmelden.
+  local uuid enabled version
+  version="$(gnome-shell --version | grep -oE '[0-9]+' | head -1)"
+  for uuid in "${GNOME_EXTENSIONS[@]}"; do
+    if [[ ! -d "/usr/share/gnome-shell/extensions/$uuid" && ! -d "$HOME/.local/share/gnome-shell/extensions/$uuid" ]]; then
+      if todo "GNOME-Erweiterung $uuid installieren"; then
+        curl -fsSL -o "/tmp/$uuid.zip" \
+          "https://extensions.gnome.org/download-extension/$uuid.shell-extension.zip?shell_version=$version"
+        gnome-extensions install --force "/tmp/$uuid.zip"
+        rm -f "/tmp/$uuid.zip"
+      fi
+    fi
+    enabled="$(dconf read /org/gnome/shell/enabled-extensions)"
+    if [[ "$enabled" != *"'$uuid'"* ]] && todo "GNOME-Erweiterung $uuid einschalten"; then
+      if [[ -z "$enabled" || "$enabled" == "@as []" ]]; then
+        dconf write /org/gnome/shell/enabled-extensions "['$uuid']"
+      else
+        dconf write /org/gnome/shell/enabled-extensions "${enabled%]}, '$uuid']"
+      fi
+    fi
+  done
 }
 
 # ------------------------------------------------------------- Sonstiges
@@ -258,13 +281,14 @@ step_misc() {
 
 # ------------------------------------------------------------- Dual-Boot
 
-# Nur mit BOOT_DEFAULT_WINDOWS=1 im Profil: Windows startet als Standard, Linux auf Wunsch.
-# Dazu darf der Benutzer ohne Passwort "nächster Start einmalig Windows" setzen und neu starten,
-# damit wake-pc das System vom Laptop aus wechseln kann.
+# Nur mit BOOT_DEFAULT_WINDOWS=1 im Profil. Beim Einschalten erscheint das Limine-Menü,
+# vorausgewählt ist Windows, nach BOOT_MENU_TIMEOUT Sekunden startet es von selbst.
+# wake-pc wechselt das System vom Laptop aus und braucht dafür ein paar sudo-Aufrufe ohne Passwort.
 step_boot() {
   [[ "${BOOT_DEFAULT_WINDOWS:-0}" == 1 ]] || return 0
   log_step "Dual-Boot"
-  local win order rest rules="/etc/sudoers.d/99-dotfiles-boot"
+  local win order rest content name cur_default cur_timeout
+  local conf="/boot/limine.conf" rules="/etc/sudoers.d/99-dotfiles-boot" timeout="${BOOT_MENU_TIMEOUT:-10}"
 
   win="$(efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\* Windows Boot Manager.*/\1/p' | head -1)"
   if [[ -z "$win" ]]; then
@@ -272,19 +296,11 @@ step_boot() {
     return 0
   fi
 
-  order="$(efibootmgr | sed -n 's/^BootOrder: //p')"
-  if [[ "$order" != "$win"* ]]; then
-    rest="$(tr ',' '\n' <<<"$order" | grep -vx "$win" | paste -sd,)"
-    if todo "Windows ($win) an den Anfang der Bootreihenfolge setzen (bisher $order)"; then
-      sudo efibootmgr --quiet --bootorder "$win${rest:+,$rest}"
-    fi
-  fi
-
+  # Die Regeln gelten nur für genau diese Aufrufe; ändert sich die Nummer des Windows-Eintrags, greift der Schritt erneut.
   # -k lässt sudo ein eben eingegebenes Passwort außer Acht. Sonst wirkt jeder Aufruf erlaubt,
   # solange das Passwort noch gemerkt ist, und die Regeln würden nie angelegt.
-  # Die Regeln gelten nur für genau diese Aufrufe; ändert sich die Nummer des Windows-Eintrags, greift der Schritt erneut
   if ! sudo -k -n -l /usr/bin/efibootmgr --quiet --bootnext "$win" &>/dev/null ||
-    ! sudo -k -n -l /usr/bin/systemctl poweroff &>/dev/null; then
+    ! sudo -k -n -l /usr/bin/cat "$conf" &>/dev/null; then
     if todo "sudo-Regeln für wake-pc anlegen ($rules)"; then
       # Bei mehreren passenden Regeln gilt die letzte. Die Datei muss deshalb nach der
       # allgemeinen wheel-Regel der Installation (10-installer) einsortiert sein.
@@ -294,10 +310,72 @@ step_boot() {
 $USER ALL=(root) NOPASSWD: /usr/bin/efibootmgr --quiet --bootnext $win
 $USER ALL=(root) NOPASSWD: /usr/bin/systemctl reboot
 $USER ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff
+$USER ALL=(root) NOPASSWD: /usr/bin/cat $conf
 RULES
       sudo chmod 440 "$rules"
       sudo visudo -cf "$rules" >/dev/null || { sudo rm "$rules" && log_error "sudo-Regeln fehlerhaft, wieder entfernt."; }
     fi
+  fi
+
+  # Steht Windows in der UEFI-Reihenfolge vorn, überspringt die Firmware das Limine-Menü ganz
+  order="$(efibootmgr | sed -n 's/^BootOrder: //p')"
+  if [[ "$order" == "$win"* ]]; then
+    rest="$(tr ',' '\n' <<<"$order" | grep -vx "$win" | paste -sd,)"
+    if [[ -n "$rest" ]] && todo "Limine vor Windows in die UEFI-Bootreihenfolge setzen (bisher $order)"; then
+      sudo efibootmgr --quiet --bootorder "$rest,$win"
+    fi
+  fi
+
+  # Vorauswahl und Wartezeit im Limine-Menü
+  if ! content="$(sudo -n /usr/bin/cat "$conf" 2>/dev/null)"; then
+    if ((CHECK)); then
+      log_warn "$conf ist ohne die sudo-Regeln nicht lesbar, Vorauswahl ungeprüft."
+      return 0
+    fi
+    content="$(sudo cat "$conf")"
+  fi
+  # Einträge der obersten Ebene beginnen mit einem einzelnen "/", ein "+" davor heißt nur "aufgeklappt"
+  name="$(sed -n 's|^/+\{0,1\}\([^/+].*\)$|\1|p' <<<"$content" | grep -i -m1 windows || true)"
+  if [[ -z "$name" ]]; then
+    log_warn "Kein Windows-Eintrag in $conf gefunden, Vorauswahl bleibt unverändert. 'sudo limine-scan' nimmt ihn ins Menü auf."
+    return 0
+  fi
+  cur_default="$(sed -n 's/^default_entry:[[:space:]]*//p' <<<"$content" | head -1)"
+  cur_timeout="$(sed -n 's/^timeout:[[:space:]]*//p' <<<"$content" | head -1)"
+  # remember_last_entry hätte Vorrang vor default_entry: dann startete das zuletzt gewählte System
+  if [[ "$cur_default" != "$name" || "$cur_timeout" != "$timeout" ]] ||
+    grep -q '^remember_last_entry:[[:space:]]*yes' <<<"$content"; then
+    if todo "Limine: '$name' vorauswählen, $timeout s Wartezeit (bisher '${cur_default:-erster Eintrag}', ${cur_timeout:-ohne Angabe})"; then
+      sudo cp "$conf" "$conf.dotfiles-backup"
+      {
+        printf 'timeout: %s\ndefault_entry: %s\nremember_last_entry: no\n' "$timeout" "$name"
+        grep -v -e '^default_entry:' -e '^timeout:' -e '^remember_last_entry:' <<<"$content"
+      } | sudo tee "$conf" >/dev/null
+      # Ist die Prüfsumme der Config in Limine hinterlegt, muss sie erneuert werden, sonst startet Limine nicht
+      if command -v limine-enroll-config &>/dev/null && ! sudo limine-enroll-config; then
+        log_error "Prüfsumme nicht erneuert, stelle die alte Config wieder her."
+        sudo cp "$conf.dotfiles-backup" "$conf"
+        sudo limine-enroll-config || log_error "Auch das Wiederherstellen schlug fehl. Vor dem Neustart 'sudo limine-enroll-config' prüfen."
+        return 0
+      fi
+    fi
+  fi
+}
+
+# --------------------------------------------------------- Anmeldeschirm
+
+# Nur mit GDM_MONITORS=1 im Profil: Der Anmeldeschirm übernimmt die Monitor-Anordnung des Benutzers.
+# Sonst zeigt GDM die Anmeldung auf dem Monitor, der sich zuerst meldet.
+step_login_screen() {
+  [[ "${GDM_MONITORS:-0}" == 1 ]] || return 0
+  log_step "Anmeldeschirm"
+  local src="$HOME/.config/monitors.xml" dest="/etc/xdg/monitors.xml"
+  if [[ ! -f "$src" ]]; then
+    log_warn "$src fehlt. Erst in den GNOME-Einstellungen den Hauptbildschirm festlegen."
+    return 0
+  fi
+  if ! cmp -s "$src" "$dest" && todo "Monitor-Anordnung für den Anmeldeschirm übernehmen ($dest)"; then
+    sudo install -m 644 "$src" "$dest"
   fi
 }
 

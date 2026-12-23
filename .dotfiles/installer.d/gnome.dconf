@@ -69,7 +69,6 @@ sleep-inactive-ac-type='nothing'
 sleep-inactive-battery-type='suspend'
 
 [shell]
-enabled-extensions=['appindicatorsupport@rgcjonas.gmail.com']
 favorite-apps=['org.gnome.Nautilus.desktop', 'com.mitchellh.ghostty.desktop', 'chromium.desktop']
 
 [shell/extensions/appindicator]

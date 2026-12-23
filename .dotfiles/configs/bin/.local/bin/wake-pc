@@ -6,13 +6,15 @@
 #   wake-pc status          zeigen, welches System läuft
 #   -f                      ohne Rückfrage neu starten, auch wenn der PC schon an war
 #
-# Der PC startet von sich aus Windows. Der Wechsel setzt nur "nächster Start einmalig ...",
+# Im Bootmenü des PCs ist Windows vorausgewählt. Der Wechsel setzt nur "nächster Start einmalig ...",
 # danach gilt wieder der Standard. Wecken geht nur im Heimnetz, der Rest überall über Tailscale.
 set -euo pipefail
 
 MAC="9C6B0030AD48"
 HOME_NET="10.0.0."
 BROADCAST="10.0.0.255"
+# Kennung des Linux-Eintrags im Limine-Menü, wie sie unter Linux in der UEFI-Variable LoaderEntries steht
+LINUX_ENTRY="CachyOS.linux-cachyos"
 declare -A HOSTS=([linux]=notoxio-linux [windows]=notoxio)
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=4 -o LogLevel=ERROR)
 
@@ -73,15 +75,47 @@ reboot_into() {
     # Der Neustart reißt die Verbindung ab, das ist kein Fehler
     "${SSH[@]}" "${HOSTS[linux]}" sudo -n /usr/bin/systemctl reboot || true
   else
-    # Den Limine-Eintrag in der Firmware-Bootliste suchen; die Ausgabe von bcdedit ist übersetzt,
+    # Im Limine-Menü ist Windows vorausgewählt. Für einen einzelnen Linux-Start liest Limine die
+    # UEFI-Variable LoaderEntryOneShot (Boot Loader Interface); sie von Windows aus zu setzen,
+    # braucht das Privileg SeSystemEnvironmentPrivilege und einen direkten API-Aufruf.
+    # Zusätzlich wird Limine einmalig als nächster Start gesetzt, falls Windows sich in der
+    # UEFI-Reihenfolge wieder nach vorn geschoben hat. Die Ausgabe von bcdedit ist übersetzt,
     # der Pfad \EFI\limine aber nicht.
     # shellcheck disable=SC2016
     windows_ps '
+      Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class Efi {
+  [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+  public static extern bool SetFirmwareEnvironmentVariableEx(string name, string guid, byte[] value, int size, int attrs);
+  [DllImport("advapi32.dll", SetLastError=true)]
+  static extern bool OpenProcessToken(IntPtr process, int access, out IntPtr token);
+  [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+  static extern bool LookupPrivilegeValue(string system, string name, out long luid);
+  [StructLayout(LayoutKind.Sequential, Pack=1)]
+  struct Privileges { public int Count; public long Luid; public int Attributes; }
+  [DllImport("advapi32.dll", SetLastError=true)]
+  static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref Privileges state, int length, IntPtr previous, IntPtr returned);
+  [DllImport("kernel32.dll")]
+  static extern IntPtr GetCurrentProcess();
+  public static bool EnablePrivilege() {
+    IntPtr token; Privileges p; p.Count = 1; p.Attributes = 2;
+    if (!OpenProcessToken(GetCurrentProcess(), 0x28, out token)) return false;
+    if (!LookupPrivilegeValue(null, "SeSystemEnvironmentPrivilege", out p.Luid)) return false;
+    AdjustTokenPrivileges(token, false, ref p, 0, IntPtr.Zero, IntPtr.Zero);
+    return Marshal.GetLastWin32Error() == 0;
+  }
+}
+"@
+      if (-not [Efi]::EnablePrivilege()) { Write-Error "Privileg für UEFI-Variablen fehlt."; exit 1 }
+      $value = [Text.Encoding]::Unicode.GetBytes("'"$LINUX_ENTRY"'" + [char]0)
+      if (-not [Efi]::SetFirmwareEnvironmentVariableEx("LoaderEntryOneShot", "{4a67b082-0a4c-41cf-b6c7-440b29bb8c4f}", $value, $value.Length, 7)) {
+        Write-Error "UEFI-Variable LoaderEntryOneShot nicht gesetzt."; exit 1
+      }
       $blocks = (bcdedit /enum firmware | Out-String) -split "(\r?\n){2,}"
       $limine = $blocks | Where-Object { $_ -match "\\EFI\\limine\\" } | Select-Object -First 1
-      if ($limine -notmatch "\{[0-9a-fA-F-]{36}\}") { Write-Error "Kein Limine-Eintrag gefunden."; exit 1 }
-      bcdedit /set "{fwbootmgr}" bootsequence $Matches[0] | Out-Null
-      exit $LASTEXITCODE' || return 1
+      if ($limine -match "\{[0-9a-fA-F-]{36}\}") { bcdedit /set "{fwbootmgr}" bootsequence $Matches[0] | Out-Null }
+      exit 0' || return 1
     "${SSH[@]}" "${HOSTS[windows]}" shutdown /r /t 0 || true
   fi
 }
