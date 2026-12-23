@@ -56,7 +56,9 @@ wake() {
 # PowerShell-Code für Windows. Die Login-Shell dort ist cmd.exe und zerlegt Sonderzeichen,
 # deshalb geht der Code kodiert hinüber.
 windows_ps() {
-  "${SSH[@]}" "${HOSTS[windows]}" powershell -NoProfile -EncodedCommand "$(iconv -t UTF-16LE <<<"$1" | base64 -w0)"
+  # Ohne die erste Zeile schreibt PowerShell Fortschrittsmeldungen als XML in die Ausgabe
+  "${SSH[@]}" "${HOSTS[windows]}" powershell -NoProfile -EncodedCommand \
+    "$(iconv -t UTF-16LE <<<"\$ProgressPreference = 'SilentlyContinue'; $1" | base64 -w0)" 2> >(grep -v 'CLIXML\|^<Objs' >&2)
 }
 
 reboot_into() {
@@ -67,7 +69,9 @@ reboot_into() {
     "${SSH[@]}" "${HOSTS[linux]}" '
       id="$(efibootmgr | sed -n "s/^Boot\([0-9A-F]\{4\}\)\* Windows Boot Manager.*/\1/p" | head -1)"
       [ -n "$id" ] || { echo "Kein Windows-Eintrag in der Bootliste." >&2; exit 1; }
-      sudo -n /usr/bin/efibootmgr --quiet --bootnext "$id" && sudo -n /usr/bin/systemctl reboot'
+      sudo -n /usr/bin/efibootmgr --quiet --bootnext "$id"' || return 1
+    # Der Neustart reißt die Verbindung ab, das ist kein Fehler
+    "${SSH[@]}" "${HOSTS[linux]}" sudo -n /usr/bin/systemctl reboot || true
   else
     # Den Limine-Eintrag in der Firmware-Bootliste suchen; die Ausgabe von bcdedit ist übersetzt,
     # der Pfad \EFI\limine aber nicht.
@@ -77,8 +81,8 @@ reboot_into() {
       $limine = $blocks | Where-Object { $_ -match "\\EFI\\limine\\" } | Select-Object -First 1
       if ($limine -notmatch "\{[0-9a-fA-F-]{36}\}") { Write-Error "Kein Limine-Eintrag gefunden."; exit 1 }
       bcdedit /set "{fwbootmgr}" bootsequence $Matches[0] | Out-Null
-      if ($LASTEXITCODE -ne 0) { exit 1 }
-      shutdown /r /t 0'
+      exit $LASTEXITCODE' || return 1
+    "${SSH[@]}" "${HOSTS[windows]}" shutdown /r /t 0 || true
   fi
 }
 
