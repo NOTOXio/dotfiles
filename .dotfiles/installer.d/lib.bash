@@ -297,10 +297,12 @@ step_boot() {
   fi
 
   # Die Regeln gelten nur für genau diese Aufrufe; ändert sich die Nummer des Windows-Eintrags, greift der Schritt erneut.
-  # -k lässt sudo ein eben eingegebenes Passwort außer Acht. Sonst wirkt jeder Aufruf erlaubt,
-  # solange das Passwort noch gemerkt ist, und die Regeln würden nie angelegt.
-  if ! sudo -k -n -l /usr/bin/efibootmgr --quiet --bootnext "$win" &>/dev/null ||
-    ! sudo -k -n -l /usr/bin/cat "$conf" &>/dev/null; then
+  # Geprüft wird die Liste der Regeln. "sudo -l <befehl>" taugt dafür nicht: Es meldet auch Befehle
+  # als erlaubt, die nur mit Passwort gehen. -k lässt ein eben eingegebenes Passwort außer Acht.
+  local listed
+  listed="$(sudo -k -n -l 2>/dev/null || true)"
+  if ! grep -qF "NOPASSWD: /usr/bin/efibootmgr --quiet --bootnext $win" <<<"$listed" ||
+    ! grep -qF "NOPASSWD: /usr/bin/cat $conf" <<<"$listed"; then
     if todo "sudo-Regeln für wake-pc anlegen ($rules)"; then
       # Bei mehreren passenden Regeln gilt die letzte. Die Datei muss deshalb nach der
       # allgemeinen wheel-Regel der Installation (10-installer) einsortiert sein.
