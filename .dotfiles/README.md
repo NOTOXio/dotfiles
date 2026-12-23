@@ -38,6 +38,7 @@ installer.d/
   pkgs/<gruppe>.list      pacman-Pakete, dazu .aur (AUR) und .flatpak (Flathub)
   pkgs/unmanaged.txt      Pakete, die bewusst nicht verwaltet werden (Grundsystem)
   gnome.dconf             GNOME-Einstellungen und Tastenkürzel
+  gnome-desktop.dconf     dasselbe, nur für den PC (Tiling-Shell-Layouts)
   authorized_keys         Schlüssel für remote-access
 configs/<paket>/          Config-Dateien, per stow nach ~ verlinkt
 ```

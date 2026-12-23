@@ -1,0 +1,13 @@
+# GNOME-Einstellungen nur für den PC, geladen zusätzlich zu gnome.dconf.
+
+# Tiling Shell: Fensteraufteilung per Vorlage. Der Hochkant-Monitor (links) bekommt
+# auf allen Arbeitsflächen drei Zeilen übereinander (Layout "513243"), der
+# Hauptmonitor zwei Spalten im Verhältnis 2:1 ("Layout 4").
+# Übernehmen nach Änderungen: dconf dump /org/gnome/shell/extensions/tilingshell/
+[shell/extensions/tilingshell]
+inner-gaps=uint32 0
+outer-gaps=uint32 0
+enable-window-border=false
+edge-tiling-mode='granular'
+layouts-json='[{"id":"Layout 1","tiles":[{"x":0,"y":0,"width":0.22,"height":0.5,"groups":[1,2]},{"x":0,"y":0.5,"width":0.22,"height":0.5,"groups":[1,2]},{"x":0.22,"y":0,"width":0.56,"height":1,"groups":[2,3]},{"x":0.78,"y":0,"width":0.22,"height":0.5,"groups":[3,4]},{"x":0.78,"y":0.5,"width":0.22,"height":0.5,"groups":[3,4]}]},{"id":"Layout 2","tiles":[{"x":0,"y":0,"width":0.22,"height":1,"groups":[1]},{"x":0.22,"y":0,"width":0.56,"height":1,"groups":[1,2]},{"x":0.78,"y":0,"width":0.22,"height":1,"groups":[2]}]},{"id":"Layout 3","tiles":[{"x":0,"y":0,"width":0.33,"height":1,"groups":[1]},{"x":0.33,"y":0,"width":0.67,"height":1,"groups":[1]}]},{"id":"Layout 4","tiles":[{"x":0,"y":0,"width":0.67,"height":1,"groups":[1]},{"x":0.67,"y":0,"width":0.33,"height":1,"groups":[1]}]},{"id":"513243","tiles":[{"x":0,"y":0,"width":1,"height":0.3330152671755725,"groups":[1]},{"x":0,"y":0.3330152671755725,"width":1,"height":0.3330152671755725,"groups":[1,2]},{"x":0,"y":0.666030534351145,"width":1,"height":0.33396946564885494,"groups":[2]}]}]'
+selected-layouts=[['513243', 'Layout 4'], ['513243', 'Layout 4'], ['513243', 'Layout 4']]

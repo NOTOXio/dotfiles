@@ -166,16 +166,16 @@ step_tools() {
 
 # ----------------------------------------------------------------- GNOME
 
-# Gibt die Zeilen "pfad wert" aus gnome.dconf aus
+# Gibt die Zeilen "pfad wert" aus allen Dateien in DCONF_FILES aus
 dconf_entries() {
   local line section=""
-  while IFS= read -r line; do
+  cat "${DCONF_FILES[@]/#/$RES/}" | while IFS= read -r line; do
     case "$line" in
     '#'* | '') ;;
     '['*']') section="${line:1:-1}" ;;
     *=*) echo "/org/gnome/$section/${line%%=*} ${line#*=}" ;;
     esac
-  done <"$RES/gnome.dconf"
+  done
 }
 
 step_desktop() {
@@ -195,7 +195,10 @@ step_desktop() {
   done < <(dconf_entries)
 
   if ((differ)) && todo "$differ GNOME-Einstellungen setzen"; then
-    grep -v '^#' "$RES/gnome.dconf" | dconf load /org/gnome/
+    local file
+    for file in "${DCONF_FILES[@]}"; do
+      grep -v '^#' "$RES/$file" | dconf load /org/gnome/
+    done
   fi
 
   # Erweiterungen: fehlende von extensions.gnome.org ins Benutzerverzeichnis holen und einschalten.
