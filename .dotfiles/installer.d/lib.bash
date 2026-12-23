@@ -255,7 +255,7 @@ step_misc() {
   fi
 
   # Wake-on-LAN: NetworkManager lässt die Einstellung sonst beim Treiber-Standard, und der ist oft "aus"
-  if [[ "${WAKE_ON_LAN:-0}" == 1 ]]; then
+  if [[ "${WAKE_ON_LAN:-0}" == 1 ]] && command -v nmcli &>/dev/null; then
     local con
     while IFS=: read -r con _; do
       [[ "$(nmcli -g 802-3-ethernet.wake-on-lan con show "$con")" == magic ]] && continue
@@ -292,6 +292,11 @@ step_boot() {
   log_step "Dual-Boot"
   local win order rest content name cur_default cur_timeout
   local conf="/boot/limine.conf" rules="/etc/sudoers.d/99-dotfiles-boot" timeout="${BOOT_MENU_TIMEOUT:-10}"
+
+  if ! command -v efibootmgr &>/dev/null || [[ ! -d /sys/firmware/efi ]]; then
+    log_warn "Kein UEFI-System oder efibootmgr fehlt, Dual-Boot wird übersprungen."
+    return 0
+  fi
 
   win="$(efibootmgr | sed -n 's/^Boot\([0-9A-F]\{4\}\)\* Windows Boot Manager.*/\1/p' | head -1)"
   if [[ -z "$win" ]]; then
