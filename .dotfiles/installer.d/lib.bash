@@ -336,8 +336,20 @@ RULES
     fi
     content="$(sudo cat "$conf")"
   fi
-  # Einträge der obersten Ebene beginnen mit einem einzelnen "/", ein "+" davor heißt nur "aufgeklappt"
-  name="$(sed -n 's|^/+\{0,1\}\([^/+].*\)$|\1|p' <<<"$content" | grep -i -m1 windows || true)"
+  # Einträge beginnen mit "/", Untereinträge mit "//" usw.; ein "+" davor heißt nur "aufgeklappt".
+  # Gesucht ist der Pfad des ersten Eintrags mit "Windows" im Namen, z. B. "Other systems and bootloaders/Windows Boot Manager".
+  name="$(awk '/^[[:space:]]*\/+/ {
+      line = $0; sub(/^[[:space:]]*/, "", line)
+      depth = match(line, /[^\/]/) - 1
+      entry = substr(line, depth + 1); sub(/^\+/, "", entry)
+      path[depth] = entry
+      if (tolower(entry) ~ /windows/) {
+        full = path[1]
+        for (i = 2; i <= depth; i++) full = full "/" path[i]
+        print full
+        exit
+      }
+    }' <<<"$content")"
   if [[ -z "$name" ]]; then
     log_warn "Kein Windows-Eintrag in $conf gefunden, Vorauswahl bleibt unverändert. 'sudo limine-scan' nimmt ihn ins Menü auf."
     return 0
