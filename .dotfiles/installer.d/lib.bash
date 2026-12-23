@@ -112,7 +112,7 @@ step_stow() {
   # ~/.ssh braucht enge Rechte, sonst lehnt ssh die Config ab
   ((CHECK)) || { mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"; }
 
-  cd "$ROOT/configs"
+  cd "$ROOT/configs" || return 1
   for pkg in "${STOW_PKGS[@]}"; do
     backup_conflicts "$pkg"
     # Der Probelauf zeigt, ob stow etwas ändern würde; .stowrc setzt Ziel und --no-folding

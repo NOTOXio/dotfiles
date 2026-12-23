@@ -24,9 +24,29 @@ Soll die Maschine vom Laptop aus per SSH erreichbar sein: `installer remote-acce
 | `installer` | alles angleichen; ändert nur, was fehlt |
 | `installer check` | nichts ändern, nur Abweichungen zeigen |
 | `installer untracked` | von Hand installierte Pakete, die noch in keiner Liste stehen |
-| `installer pkgs` / `stow` / `services` / `desktop` / `misc` | einzelner Schritt |
+| `installer pkgs` / `stow` / `services` / `tools` / `desktop` / `misc` | einzelner Schritt |
+| `installer boot` | nur PC: Bootmenü mit Windows als Vorauswahl, siehe unten |
+| `installer login-screen` | nur PC: Anmeldeschirm auf den Hauptmonitor |
 
 Das Profil merkt sich der Installer nach dem ersten Lauf in `~/.config/dotfiles/profile`.
+
+## Dual-Boot am PC
+
+Der PC startet über Limine. Das Menü steht 10 Sekunden, Windows ist vorausgewählt (`BOOT_DEFAULT_WINDOWS` und `BOOT_MENU_TIMEOUT` in `profiles/desktop.conf`). `installer boot` trägt das in `/boot/limine.conf` ein und legt vorher eine Sicherung `/boot/limine.conf.dotfiles-backup` an.
+
+Wer `/boot/limine.conf` von Hand ändert, muss danach `sudo limine-enroll-config` ausführen. Limine prüft die Datei gegen eine Prüfsumme und startet sonst nicht mehr.
+
+Vom Laptop aus steuert `wake-pc` den PC über Tailscale:
+
+| Befehl | Wirkung |
+|---|---|
+| `wake-pc linux` / `wake-pc windows` | PC wecken oder neu starten, bis das gewünschte System läuft |
+| `wake-pc off` | herunterfahren |
+| `wake-pc status` | zeigt, was gerade läuft |
+
+Läuft der PC schon im anderen System, fragt `wake-pc` vor dem Neustart nach; `-f` überspringt die Frage. Aus dem ausgeschalteten Zustand weckt es per Wake-on-LAN, das geht nur im Heimnetz. Für Linux setzt es eine einmalige Vorgabe, die Limine beim nächsten Start liest; danach gilt wieder Windows.
+
+Voraussetzungen: Wake-on-LAN im BIOS an, `installer remote-access` und `installer boot` am PC gelaufen, SSH-Server unter Windows. Schnellstart und Ruhezustand unter Windows bleiben aus, sonst wacht der PC nicht zuverlässig auf und Linux kann die Windows-Partition nicht sauber einhängen.
 
 ## Aufbau
 
@@ -48,4 +68,5 @@ configs/<paket>/          Config-Dateien, per stow nach ~ verlinkt
 - **Neues Programm:** Namen in die passende `pkgs/*.list` schreiben. `installer untracked` zeigt, was fehlt.
 - **Neue Config-Datei:** nach `configs/<paket>/` legen, mit dem Pfad relativ zu `~`, und das Paket in `STOW_PKGS` eines Profils aufnehmen. Liegt an der Stelle schon eine Datei, sichert der Installer sie nach `~/.local/state/dotfiles/backup/`.
 - **GNOME-Einstellung:** in den Einstellungen umstellen, mit `dconf dump /org/gnome/` den Schlüssel suchen und in `gnome.dconf` eintragen.
+- **GNOME-Erweiterung:** Kennung von extensions.gnome.org in `GNOME_EXTENSIONS` eines Profils aufnehmen. Sie lädt erst nach dem nächsten Anmelden.
 - **Nur eine Maschine betroffen:** in `profiles/laptop.conf` oder `desktop.conf` statt in `common.conf`.

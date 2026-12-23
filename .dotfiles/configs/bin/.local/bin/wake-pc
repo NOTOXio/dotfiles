@@ -48,7 +48,8 @@ wait_for() {
 }
 
 wake() {
-  if ! ip -4 addr | grep -q "inet ${HOME_NET//./\\.}"; then
+  # Kein "ip | grep -q": mit pipefail scheitert die Pipe, wenn grep früh aufhört
+  if ! grep -q "inet ${HOME_NET//./\\.}" <<<"$(ip -4 addr)"; then
     echo "Der PC ist aus und der Laptop nicht im Heimnetz, Wecken geht nur dort." >&2
     return 1
   fi
